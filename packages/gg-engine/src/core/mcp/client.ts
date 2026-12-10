@@ -1,5 +1,6 @@
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
+  auth,
   Client,
   OAuthError,
   OAuthErrorCode,
@@ -736,19 +737,25 @@ export class MCPClientManager {
         authProvider: provider,
       });
       const loginClient = new Client({ name: "ggcoder", version: "1.0.0" });
+      let needsCode = true;
       try {
         await loginClient.connect(loginTransport);
-        // Already authorized (had valid tokens) — nothing more to do.
-        const { tools } = await loginClient.listTools();
-        await loginClient.close().catch(() => {});
-        return { ok: true, toolCount: tools.length };
+        // The server let us in without asking. That does NOT mean we're signed
+        // in: some servers (Gmail's) answer initialize and tools/list for
+        // anyone and only refuse tool calls. This is an explicit sign-in, so
+        // run the authorization flow anyway, skipping any saved refresh token
+        // (it may be the very thing that stopped working).
+        const result = await auth(provider, { serverUrl: url, forceReauthorization: true });
+        needsCode = result === "REDIRECT";
       } catch (err) {
         if (!isUnauthorized(err)) throw err;
       }
 
-      const callbackParams = await codePromise;
-      // Exchange the code for tokens (persisted via provider.saveTokens).
-      await loginTransport.finishAuth(callbackParams);
+      if (needsCode) {
+        const callbackParams = await codePromise;
+        // Exchange the code for tokens (persisted via provider.saveTokens).
+        await loginTransport.finishAuth(callbackParams);
+      }
       await loginClient.close().catch(() => {});
 
       // Verify the authorized connection on a fresh transport + list tools.
